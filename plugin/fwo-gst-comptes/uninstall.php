@@ -15,3 +15,4 @@ if (empty($fwo_up['error'])) {
 require_once ABSPATH . 'wp-admin/includes/user.php';
 foreach (get_users(['role' => 'fwo_gst_user', 'fields' => 'ID']) as $uid) { wp_delete_user($uid); }
 remove_role('fwo_gst_user');
+delete_site_transient('fwo_gst_upd');
