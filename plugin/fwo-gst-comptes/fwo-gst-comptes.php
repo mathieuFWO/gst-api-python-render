@@ -2,7 +2,7 @@
 /**
  * Plugin Name: FWO - Comptes du calculateur séquentiel
  * Description: Comptes, tableau de bord et partage par invitation pour le calculateur d'analyse séquentielle. Connexion par lien envoyé par email, sans mot de passe.
- * Version: 0.4.2
+ * Version: 0.4.3
  * Author: FWOptimisation
  * Requires at least: 6.0
  * Requires PHP: 7.4
@@ -183,6 +183,13 @@ function fwo_gst_clean_state($s) {
             'type' => (($m['type'] ?? '') === 'continue') ? 'continue' : 'binaire', 'role' => in_array($m['role'] ?? '', ['principale', 'garde-fou', 'secondaire'], true) ? $m['role'] : 'secondaire',
             'sens' => (($m['sens'] ?? '') === 'baisse') ? 'baisse' : 'hausse', 'marge' => fwo_gst_num($m['marge'] ?? null, 1)];
     }
+    // 0.4.3 : indicateurs descriptifs (15 au plus, identifiant, colonne d'origine et nom en texte seul) ; leurs valeurs sont rangées avec celles des métriques.
+    $descr = [];
+    foreach (array_slice(is_array($s['descr'] ?? null) ? $s['descr'] : [], 0, 15) as $m) {
+        if (!is_array($m) || !is_string($m['id'] ?? null) || !preg_match('/^[A-Za-z0-9_-]{1,40}\z/', $m['id']) || isset($ids[$m['id']])) { continue; }
+        $ids[$m['id']] = true;
+        $descr[] = ['id' => $m['id'], 'src' => mb_substr(sanitize_text_field((string) ($m['src'] ?? '')), 0, 160), 'name' => mb_substr(sanitize_text_field((string) ($m['name'] ?? '')), 0, 120)];
+    }
     $arm = function ($x) use ($ids) {
         $r = ['n' => fwo_gst_num(is_array($x) ? ($x['n'] ?? null) : null, 0), 'm' => new stdClass()]; $mm = [];
         foreach ((is_array($x) && is_array($x['m'] ?? null)) ? $x['m'] : [] as $key => $v) {
@@ -214,7 +221,7 @@ function fwo_gst_clean_state($s) {
     if (is_array($s['map'] ?? null)) { $map = []; foreach (['test' => 160, 'vr' => 160, 'vis' => 160, 'tv' => 300, 'c' => 160, 'v' => 160, 'sc' => 160] as $k => $len) { $map[$k] = mb_substr(sanitize_text_field((string) ($s['map'][$k] ?? '')), 0, $len); } }
     $L = is_array($s['labels'] ?? null) ? $s['labels'] : [];
     return ['plan' => $plan, 'metrics' => $metrics,
-        'labels' => ['A' => mb_substr(sanitize_text_field((string) ($L['A'] ?? 'Contrôle')), 0, 60), 'B' => mb_substr(sanitize_text_field((string) ($L['B'] ?? 'Variante')), 0, 60)], 'weeks' => $weeks] + ($map ? ['map' => $map] : []);
+        'labels' => ['A' => mb_substr(sanitize_text_field((string) ($L['A'] ?? 'Contrôle')), 0, 60), 'B' => mb_substr(sanitize_text_field((string) ($L['B'] ?? 'Variante')), 0, 60)], 'weeks' => $weeks] + ($map ? ['map' => $map] : []) + ($descr ? ['descr' => $descr] : []);
 }
 
 /** 0.4.0 : présentation du test (texte seul, longueurs bornées). */
@@ -311,7 +318,7 @@ function fwo_gst_payload(WP_REST_Request $r) {
 
 add_action('rest_api_init', function () {
     register_rest_route(FWO_GST_NS, '/me', ['methods' => 'GET', 'permission_callback' => '__return_true', 'callback' => function () {
-        return ['enabled' => true, 'user' => fwo_gst_user_payload(), 'v' => '0.4.2'];
+        return ['enabled' => true, 'user' => fwo_gst_user_payload(), 'v' => '0.4.3'];
     }]);
     // 0.4.0 : nom de l'organisation (texte seul), demandé à la première connexion.
     register_rest_route(FWO_GST_NS, '/me', ['methods' => 'POST', 'permission_callback' => 'fwo_gst_auth', 'callback' => function (WP_REST_Request $r) {
