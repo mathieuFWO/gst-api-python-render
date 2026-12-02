@@ -1,0 +1,62 @@
+// Banc v56-40 : lecteur de dispersion (export par utilisateur) et dispersions rangées par client, navigateur + compte. Données fictives ; attendus recalculés ici.
+const { chromium } = require('playwright'); const path=require('path');
+const FILE=process.argv[2]||path.join(__dirname,'..','calculateur-sequentiel-v56-40.html');
+const res=[]; let fails=0; const ok=(n,c,i)=>{res.push((c?'✅ ':'❌ ')+n+(i!==undefined?' — '+JSON.stringify(i):''));if(!c)fails++;};
+const MAIN='Test;Variante;Visiteurs;Visiteurs convertis;Pages vues;Quantités produits;CA TTC\nt;off;2000;100;13000;3300;9000.50\nt;carte;2000;108;13400;3500;9400.25\n';
+let seed=9;const rnd=()=>{seed=(seed*1103515245+12345)%2147483648;return seed/2147483648;};
+// export par utilisateur : plusieurs lignes par utilisateur, casse variable, lignes sans identifiant, utilisateurs dans les deux variations, une colonne vide, une colonne à valeurs extrêmes
+function build(){const L=[],U={off:{},carte:{}};const add=(arm,id,st,pv,q)=>{L.push(['t',(arm==='off'&&L.length%50===0)?'Off':arm,id,st,0,pv,q].join(';'));if(id){const o=U[arm][id]=U[arm][id]||[0,0];o[0]+=pv;o[1]+=q;}};
+ for(const [arm,n] of [['off',400],['carte',420]])for(let i=0;i<n;i++){const id=String(10000000000+(arm==='off'?0:500000)+i).slice(1).padStart(11,'0'),pv=1+Math.floor(-Math.log(1-rnd())*5.5),q=rnd()<0.6?0:1+Math.floor(rnd()*6);
+   if(i%3===0){add(arm,id,'nouveau',Math.ceil(pv/2),q);add(arm,id,'ancien',Math.floor(pv/2),0);}else add(arm,id,'ancien',pv,q);}
+ for(let i=0;i<25;i++){const id='0099900'+String(1000+i);add('off',id,'ancien',3,1);add('carte',id,'ancien',4,0);}
+ add('off','','ancien',5000,900);add('carte','','ancien',4800,850);add('carte','00077700001','ancien',6,190);
+ const both=Object.keys(U.off).filter(k=>U.carte[k]);both.forEach(k=>{delete U.off[k];delete U.carte[k];});
+ const S=(arm,k)=>{const x=Object.values(U[arm]).map(o=>o[k]),n=x.length,s=x.reduce((a,b)=>a+b,0),ss=x.reduce((a,b)=>a+b*b,0),v=(ss-s*s/n)/(n-1);return {n,s,m:s/n,v};};
+ const cv=k=>{const a=S('off',k),b=S('carte',k);return {a,b,cvA:Math.sqrt(a.v)/a.m,cvB:Math.sqrt(b.v)/b.m,cv:Math.sqrt((a.v*(a.n-1)+b.v*(b.n-1))/(a.n+b.n-2))/((a.s+b.s)/(a.n+b.n))};};
+ return {csv:'MVT - Test;MVT - Variante;ID Utilisateur;Statut;Conversions;Pages vues;Quantités produits\n'+L.join('\n')+'\n',both:both.length,pv:cv(0),q:cv(1)};}
+const fr=(x,d)=>x.toLocaleString('fr-FR',{minimumFractionDigits:d,maximumFractionDigits:d});const clean=t=>String(t).replace(/ | /g,' ');const r3=x=>Math.round(x*1000)/1000;
+(async()=>{ const b=await chromium.launch();const F=build();
+ ok('jeu d\'essai : la colonne à valeurs extrêmes a bien des dispersions éloignées selon la variation',Math.max(F.q.cvA,F.q.cvB)/Math.min(F.q.cvA,F.q.cvB)>1.25&&Math.max(F.pv.cvA,F.pv.cvB)/Math.min(F.pv.cvA,F.pv.cvB)<1.25,{pv:[F.pv.cvA,F.pv.cvB],q:[F.q.cvA,F.q.cvB]});
+ for(const vw of [360,1280]){ const ctx=await b.newContext({viewport:{width:vw,height:900}});const errs=[];let srv={sites:{'Client A':{'ca ttc':{v:5.8,t:'Ancien test',d:'2026-11-01'}},'Client Z':{'pages vues':{v:2,t:'z',d:''}}}},puts=[];
+  await ctx.addInitScript(()=>{window.FWO_GST_ROOT='https://serveur.test/wp-json/';});
+  const open=async()=>{const p=await ctx.newPage();p.on('pageerror',e=>errs.push(String(e)));p.on('dialog',d=>d.accept());await p.route('**/*',r=>{const u=r.request().url();if(u.startsWith('file://'))return r.continue();if(/\/fwo-gst\/v1\/cv$/.test(u)){if(r.request().method()==='PUT'){const j=JSON.parse(r.request().postData());puts.push(j);srv=j;}return r.fulfill({status:200,contentType:'application/json',body:JSON.stringify(srv)});}return r.fulfill({status:200,body:''});});await p.goto('file://'+path.resolve(FILE));await p.waitForTimeout(300);return p;};
+  const setD=async(p,f,v)=>{await p.fill('[data-d='+f+']',v);await p.dispatchEvent('[data-d='+f+']','change');await p.waitForTimeout(250);};
+  const tick=async p=>{await p.evaluate(()=>document.querySelectorAll('#gst-app .dv-ck input').forEach(x=>{if(!x.checked)x.click()}));await p.waitForTimeout(250);};
+  const rows=p=>p.evaluate(()=>[...document.querySelectorAll('#gst-app .dv-m')].map(e=>({n:(e.querySelector('input[data-dm=name]')||{value:e.querySelector('.dv-nn')&&e.querySelector('.dv-nn').textContent}).value,pill:e.querySelector('.pill').textContent,cv:e.querySelector('input[data-dm=cv]')?e.querySelector('input[data-dm=cv]').value:null,use:(e.querySelector('[data-act=cvuse]')||{}).textContent||''})));
+  const blk=p=>p.evaluate(()=>{const e=document.querySelector('#gst-app .dv-dsp');return e?{t:e.textContent,site:e.querySelector('[data-cvsite]').value,opts:[...e.querySelectorAll('datalist option')].map(o=>o.value),btn:(e.querySelector('[data-act=cvpick]')||{getBoundingClientRect:()=>({height:0})}).getBoundingClientRect().height,rows:[...e.querySelectorAll('.dv-dspr')].map(r=>({n:r.querySelector('.dv-dspn').textContent,m:r.querySelector('.dv-dspm').textContent,v:r.querySelector('.dv-dspv').textContent,a:r.querySelector('.dv-dspa').textContent.trim()})),all:(e.querySelector('[data-act=cvapply][data-v=all]')||{}).textContent||'',err:(e.querySelector('.err')||{}).textContent||''}:null;});
+  const ov=p=>p.evaluate(()=>document.scrollingElement.scrollWidth-innerWidth);
+  let p=await open();await p.evaluate(c=>window.GST.openCSV(c,'t.csv'),MAIN);await p.waitForTimeout(300);await setD(p,'name','Test lecteur');await setD(p,'startDate','2026-10-05');
+  let B=await blk(p);
+  ok(vw+' : bloc « Dispersion · facultatif » à l\'import : champ « Client ou site » vide, bouton de 44 px, mention « dans ce navigateur »',B&&B.site===''&&B.btn>=44&&/Mesurer depuis un export par utilisateur/.test(B.t)&&/restent dans ce navigateur/.test(B.t)&&await ov(p)<=0,B&&{btn:B.btn,site:B.site});
+  await p.evaluate(c=>window.GST.openCv(c,'x.csv'),'A;B;C\n1;2;3\n4;5;6\n7;8;9\n');await p.waitForTimeout(300);const e1=(await blk(p)).err;
+  await p.evaluate(c=>window.GST.openCv(c,'x.csv'),'Variante;Statut;Pages vues\noff;a;3\ncarte;a;4\noff;b;5\ncarte;b;6\n');await p.waitForTimeout(300);const e2=(await blk(p)).err;
+  ok(vw+' : export sans les variations, ou sans identifiant : refusé avec un message précis',/aucune colonne ne contient les deux variations/.test(e1)&&/aucune colonne d'identifiant/.test(e2),[e1.slice(0,60),e2.slice(0,60)]);
+  await p.evaluate(c=>window.GST.openCv(c,'utilisateurs.csv'),F.csv);await p.waitForTimeout(500);B=await blk(p);
+  ok(vw+' : lecture : utilisateurs par variation (lignes d\'un même utilisateur additionnées, « Off » rattaché à « off »), doublons entre variations et lignes sans identifiant écartés et comptés',clean(B.t).includes(F.pv.a.n+' utilisateurs pour off, '+F.pv.b.n+' pour carte')&&/identifiés par « ID Utilisateur »/.test(B.t)&&clean(B.t).includes(F.both+' utilisateurs vus dans les deux variations')&&/2 lignes sans identifiant écartées/.test(B.t)&&F.both===25&&await ov(p)<=0,clean(B.t).slice(60,330));
+  ok(vw+' : dispersion et moyennes de « Pages vues » identiques au calcul indépendant',B.rows[1].n==='Pages vues'&&clean(B.rows[1].v).trim()===clean(fr(F.pv.cv,2))&&clean(B.rows[1].m)===clean(fr(F.pv.a.m,2)+' · '+fr(F.pv.b.m,2)),{vu:B.rows[1],att:fr(F.pv.cv,2)});
+  ok(vw+' : colonne à zéro signalée « non renseignée » ; colonne à valeurs extrêmes signalée « fragile » avec les deux dispersions',/Non renseignée/.test(B.rows[0].v)&&B.rows[0].a===''&&/fragile/.test(B.rows[2].v)&&clean(B.rows[2].v).includes(clean(fr(F.q.cvA,2)))&&clean(B.rows[2].v).includes(clean(fr(F.q.cvB,2)))&&B.rows[2].a==='Appliquer'&&/Appliquer les dispersions fiables \(1\)/.test(B.all),B.rows.map(x=>x.v.slice(0,40)));
+  await p.click('#gst-app [data-act=cvapply][data-v=all]');await p.waitForTimeout(300);let r=await rows(p);B=await blk(p);
+  ok(vw+' : « Appliquer les dispersions fiables » : seule « Pages vues » passe en « Estimée » ; la fragile reste à appliquer à la main',r[1].pill==='Estimée'&&r[1].cv===String(r3(F.pv.cv)).replace('.',',')&&r[2].pill==='Sans test'&&r[3].pill==='Sans test'&&/appliquée/.test(B.rows[1].a)&&B.rows[2].a==='Appliquer',r.map(x=>x.n+':'+x.pill+':'+x.cv));
+  await p.click('#gst-app .dv-dspr:nth-child(3) [data-act=cvapply]');await p.waitForTimeout(300);r=await rows(p);const frag=r[2].pill==='Estimée'&&r[2].cv===String(r3(F.q.cv)).replace('.',',');
+  await p.fill('#gst-cvsite','Client A');await p.dispatchEvent('#gst-cvsite','change');await p.waitForTimeout(300);r=await rows(p);
+  ok(vw+' : dispersion fragile applicable à la main ; le client saisi ne défait pas les dispersions déjà posées',frag&&r[1].pill==='Estimée'&&r[2].pill==='Estimée'&&(await blk(p)).site==='Client A',r.map(x=>x.pill));
+  await tick(p);await p.click('[data-act=apply]');await p.waitForTimeout(2500);
+  let st=await p.evaluate(()=>({m:window.GST.getState().metrics.map(m=>m.src),cv:window.GST.cv.all().sites,errs:[...document.querySelectorAll('#gst-app .err')].map(e=>e.textContent)}));
+  ok(vw+' : import accepté ; les deux dispersions sont rangées sous « Client A » avec le test et la date',st.errs.length===0&&st.m.includes('@cv='+r3(F.pv.cv)+'@Pages vues')&&st.cv['Client A']&&st.cv['Client A']['pages vues'].v===r3(F.pv.cv)&&st.cv['Client A']['pages vues'].t==='Test lecteur'&&/^\d{4}-\d{2}-\d{2}$/.test(st.cv['Client A']['pages vues'].d)&&st.cv['Client A']['quantites produits'].v===r3(F.q.cv)&&puts.length===0,st.cv);await p.close();
+  // autre test : proposition limitée au client choisi
+  p=await open();await p.evaluate(c=>window.GST.openCSV(c,'u.csv'),MAIN);await p.waitForTimeout(300);await setD(p,'name','Autre');await setD(p,'startDate','2026-10-05');r=await rows(p);B=await blk(p);
+  const propA=B.site==='Client A'&&B.opts.join()==='Client A'&&clean(r[1].use).includes('Reprendre '+clean(fr(F.pv.cv,2))+' · Client A (test « Test lecteur »)')&&r[3].use==='';
+  await p.fill('#gst-cvsite','Client B');await p.dispatchEvent('#gst-cvsite','change');await p.waitForTimeout(300);r=await rows(p);
+  ok(vw+' : autre test : le dernier client est repris, ses dispersions proposées avec leur origine ; un autre client n\'en reçoit aucune',propA&&r[1].use===''&&r[2].use==='',{propA,use:r[1].use});
+  // compte : fusion à la connexion, puis enregistrement
+  const merged=await p.evaluate(async()=>{window.GST.acc.user={email:'x@y.z'};await window.GST.cv.pull();return window.GST.cv.all().sites;});await p.waitForTimeout(300);
+  ok(vw+' : connexion : les dispersions du compte complètent celles du navigateur, et l\'ensemble est renvoyé au compte',merged['Client A']['ca ttc'].v===5.8&&merged['Client A']['pages vues'].v===r3(F.pv.cv)&&merged['Client Z']['pages vues'].v===2&&puts.length===1&&puts[0].sites['Client A']['pages vues'].v===r3(F.pv.cv)&&puts[0].sites['Client Z'],{puts:puts.length});
+  await p.fill('#gst-cvsite','Client A');await p.dispatchEvent('#gst-cvsite','change');await p.waitForTimeout(300);r=await rows(p);B=await blk(p);
+  ok(vw+' : connecté : mention « enregistrées dans votre compte », dispersion venue du compte proposée (CA TTC 5,80), liste des clients à jour',/enregistrées dans votre compte/.test(B.t)&&/Reprendre 5,80 · Client A \(test « Ancien test »\)/.test(clean(r[3].use))&&B.opts.join()==='Client A,Client Z',{use:r[3].use,opts:B.opts});
+  await p.click('#gst-app .dv-m:nth-of-type(4) [data-act=cvuse]').catch(()=>{});await p.evaluate(()=>{const b=[...document.querySelectorAll('#gst-app [data-act=cvuse]')].pop();b&&b.click();});await p.waitForTimeout(300);await tick(p);await p.click('[data-act=apply]');await p.waitForTimeout(2500);
+  ok(vw+' : après import connecté, les dispersions utilisées sont envoyées au compte',puts.length===2&&puts[1].sites['Client A']['ca ttc'].v===5.8&&puts[1].sites['Client A']['ca ttc'].t==='Autre',{n:puts.length,last:puts[puts.length-1]&&puts[puts.length-1].sites['Client A']});await p.close();
+  // état corrompu dans le navigateur
+  p=await open();const bad=await p.evaluate(()=>{localStorage.setItem('gstCv_v2',JSON.stringify({sites:{'<img src=x>':{'a':{v:900},'b':{v:'x'},'c':{v:1.23456,t:'t',d:'nope'}},'vide':{}}}));return window.GST.cv.all().sites;});
+  ok(vw+' : mémoire abîmée : valeurs hors bornes et clients vides écartés, arrondi à 3 décimales',Object.keys(bad).length===1&&JSON.stringify(Object.values(bad)[0])===JSON.stringify({c:{v:1.235,t:'t',d:''}}),bad);await p.close();
+  ok(vw+' : aucune erreur de script',errs.length===0,errs);await ctx.close(); }
+ console.log(res.join('\n'));console.log(fails?`❌ ${fails} échec(s) sur ${res.length}`:`✅ ${res.length}/${res.length}`);await b.close();process.exit(fails?1:0);})();

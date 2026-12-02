@@ -16,3 +16,4 @@ require_once ABSPATH . 'wp-admin/includes/user.php';
 foreach (get_users(['role' => 'fwo_gst_user', 'fields' => 'ID']) as $uid) { wp_delete_user($uid); }
 remove_role('fwo_gst_user');
 delete_site_transient('fwo_gst_upd');
+delete_metadata('user', 0, 'fwo_gst_cv', '', true);

@@ -13,6 +13,7 @@ function download_url($u, $t = 300) { global $NET; if (!isset($NET[$u])) { retur
 function ok($n, $c, $i = null) { global $res, $fails; $res[] = ($c ? '✅ ' : '❌ ') . $n . ($i !== null ? ' — ' . json_encode($i) : ''); if (!$c) { $fails++; } }
 require __DIR__ . '/../plugin/fwo-gst-comptes/fwo-gst-comptes.php';
 $B = 'fwo-gst-comptes/fwo-gst-comptes.php'; $cur = FWO_GST_VERSION; $next = '9.9.9';
+function sanitize_text_field($s) { return trim(strip_tags((string) $s)); }
 $zip = "contenu du zip"; $zu = FWO_GST_UPD_PFX . "fwo-gst-comptes-$next.zip";
 $man = function ($o = []) use ($next, $zu, $zip) { return ['code' => 200, 'body' => json_encode($o + ['version' => $next, 'zip' => $zu, 'sha256' => hash('sha256', $zip)])]; };
 $upd = function ($file = null) use (&$F, $B) { return $F['update_plugins_github.com'][0](false, [], $file ?? $B); };
@@ -55,4 +56,10 @@ $reset(); ok('le téléchargement des autres extensions n\'est pas touché', $dl
 // installation automatique
 $au = $F['auto_update_plugin'][0];
 ok('installation automatique activée pour cette extension seulement', $au(null, (object) ['plugin' => $B]) === true && $au(null, (object) ['plugin' => 'autre/autre.php']) === null && $au(false, (object) ['plugin' => 'autre/autre.php']) === false && $au(null, null) === null);
+// 0.4.5 : nettoyage des dispersions par client
+$cv = fwo_gst_cv_clean(['sites' => ['Client A' => ['pages vues' => ['v' => 1.0504, 't' => 'Test <b>x</b>', 'd' => '2026-12-02'], 'trop' => ['v' => 500], 'bas' => ['v' => 0.01], '' => ['v' => 2], 'texte' => ['v' => 'abc'], 'date' => ['v' => '2,5', 'd' => 'hier'], 'ok' => ['v' => '2.5', 'd' => 'hier']], '<script>x</script>' => ['c' => ['v' => 3]], 'vide' => [], 'pasliste' => 'x']]);
+ok('dispersions : valeurs hors bornes, clés vides et textes non numériques écartés ; arrondi à 3 décimales ; balises retirées ; date invalide vidée', array_keys($cv) === ['Client A', 'x'] && array_keys($cv['Client A']) === ['pages vues', 'ok'] && $cv['Client A']['pages vues'] === ['v' => 1.05, 't' => 'Test x', 'd' => '2026-12-02'] && $cv['Client A']['ok'] === ['v' => 2.5, 't' => '', 'd' => ''], $cv);
+$many = []; for ($i = 0; $i < 60; $i++) { $cols = []; for ($k = 0; $k < 60; $k++) { $cols['c' . $k] = ['v' => 1]; } $many['s' . $i] = $cols; }
+$cm = fwo_gst_cv_clean(['sites' => $many]); ok('dispersions : 40 clients et 40 colonnes par client au plus', count($cm) === 40 && count($cm['s0']) === 40);
+ok('dispersions : entrée absente ou mal formée donne une liste vide', fwo_gst_cv_clean(null) === [] && fwo_gst_cv_clean(['sites' => 'x']) === []);
 echo implode("\n", $res) . "\n" . ($fails ? "❌ $fails échec(s) sur " . count($res) : '✅ ' . count($res) . '/' . count($res)) . "\n"; exit($fails ? 1 : 0);

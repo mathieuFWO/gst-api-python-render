@@ -2,7 +2,7 @@
 /**
  * Plugin Name: FWO - Comptes du calculateur séquentiel
  * Description: Comptes, tableau de bord et partage par invitation pour le calculateur d'analyse séquentielle. Connexion par lien envoyé par email, sans mot de passe.
- * Version: 0.4.4
+ * Version: 0.4.5
  * Update URI: https://github.com/mathieuFWO/gst-api-python-render
  * Author: FWOptimisation
  * Requires at least: 6.0
@@ -10,7 +10,7 @@
  */
 if (!defined('ABSPATH')) { exit; }
 
-const FWO_GST_VERSION   = '0.4.4';
+const FWO_GST_VERSION   = '0.4.5';
 const FWO_GST_NS        = 'fwo-gst/v1';
 const FWO_GST_CPT       = 'fwo_gst_test';
 const FWO_GST_ROLE      = 'fwo_gst_user';
@@ -164,6 +164,23 @@ function fwo_gst_row($post, $access, $light = null) {
 }
 
 /** Reconstruit un test champ par champ : types et valeurs contrôlés, rien d'autre n'est conservé (même règle que cleanState côté outil). */
+/** 0.4.5 : dispersions par client. 40 clients au plus, 40 colonnes par client, valeurs entre 0,05 et 50, textes seuls. */
+function fwo_gst_cv_clean($in) {
+    $out = []; $in = (is_array($in) && is_array($in['sites'] ?? null)) ? $in['sites'] : [];
+    foreach ($in as $sn => $cols) {
+        $name = mb_substr(trim(sanitize_text_field((string) $sn)), 0, 80);
+        if (count($out) >= 40 || !is_array($cols) || isset($out[$name])) { continue; }
+        $c = [];
+        foreach ($cols as $k => $x) {
+            $key = mb_substr(trim(sanitize_text_field((string) $k)), 0, 160); $v = is_array($x) ? fwo_gst_num($x['v'] ?? null, 0) : 0;
+            if (count($c) >= 40 || $key === '' || $v < 0.05 || $v > 50) { continue; }
+            $d = is_string($x['d'] ?? null) && preg_match('/^\d{4}-\d{2}-\d{2}\z/', $x['d']) ? $x['d'] : '';
+            $c[$key] = ['v' => round($v, 3), 't' => mb_substr(sanitize_text_field((string) ($x['t'] ?? '')), 0, 80), 'd' => $d];
+        }
+        if ($c) { $out[$name] = $c; }
+    }
+    return $out;
+}
 function fwo_gst_num($v, $d) { return (is_int($v) || is_float($v) || (is_string($v) && is_numeric($v))) && is_finite((float) $v) ? (float) $v : $d; }
 function fwo_gst_clean_state($s) {
     $p = isset($s['plan']) && is_array($s['plan']) ? $s['plan'] : [];
@@ -327,6 +344,20 @@ add_action('rest_api_init', function () {
         update_user_meta(get_current_user_id(), 'fwo_gst_org', wp_slash(mb_substr(sanitize_text_field((string) $r->get_param('org')), 0, 120)));
         return ['user' => fwo_gst_user_payload()];
     }]);
+
+    // 0.4.5 : dispersions par client du compte connecté.
+    register_rest_route(FWO_GST_NS, '/cv', [
+        ['methods' => 'GET', 'permission_callback' => 'fwo_gst_auth', 'callback' => function () {
+            $j = json_decode((string) get_user_meta(get_current_user_id(), 'fwo_gst_cv', true), true);
+            return ['sites' => (object) fwo_gst_cv_clean(['sites' => is_array($j) ? $j : []])];
+        }],
+        ['methods' => 'PUT', 'permission_callback' => 'fwo_gst_auth', 'callback' => function (WP_REST_Request $r) {
+            $c = fwo_gst_cv_clean(['sites' => $r->get_param('sites')]); $json = wp_json_encode($c);
+            if (!is_string($json) || strlen($json) > 60000) { return new WP_Error('fwo_gst_cv', 'Trop de dispersions enregistrées.', ['status' => 413]); }
+            update_user_meta(get_current_user_id(), 'fwo_gst_cv', wp_slash($json));
+            return ['sites' => (object) $c];
+        }],
+    ]);
 
     // Demande d'un lien de connexion. Réponse identique que le compte existe ou non.
     register_rest_route(FWO_GST_NS, '/login-link', ['methods' => 'POST', 'permission_callback' => '__return_true', 'callback' => function (WP_REST_Request $r) {
